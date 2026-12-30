@@ -217,6 +217,7 @@ function closeAllPopovers() {
   sitePopover.classList.add('hidden');
   bmPopover.classList.add('hidden');
   document.getElementById('bmOverflowPopover')?.classList.add('hidden');
+  document.getElementById('bmOverflowBtn')?.classList.remove('active-toggle');
   document.getElementById('bmCtxMenu')?.classList.add('hidden');
   document.getElementById('pwPopover').classList.add('hidden');
   tabSearchPopover.classList.add('hidden');
@@ -287,6 +288,7 @@ function applySettings(s) {
   document.getElementById('sidebarToggleBtn').classList.toggle('active-toggle', appSettings.showSidebarButton);
   appShell.classList.toggle('compact', Boolean(appSettings.compactMode));
   shieldCount.classList.toggle('hidden', appSettings.showShieldCount === false);
+  requestAnimationFrame(updateBookmarksOverflow);
 
   quickLinksEl.classList.toggle('hidden', !appSettings.showQuickLinks);
   document.getElementById('ntClockWidget').classList.toggle('hidden', !appSettings.showClockWidget);
@@ -975,6 +977,88 @@ async function syncChrome() {
   }
 }
 
+let hiddenBookmarkIndices = [];
+
+function openBookmarkContextMenu(idx, clientX, clientY) {
+  closeAllPopovers();
+  const menu = document.getElementById('bmCtxMenu');
+  if (!menu) return;
+  menu.dataset.idx = String(idx);
+  menu.style.left = Math.min(window.innerWidth - 250, clientX) + 'px';
+  menu.style.top = Math.min(window.innerHeight - 310, clientY) + 'px';
+  menu.classList.remove('hidden');
+}
+
+function populateBookmarksOverflowPopover() {
+  const pop = document.getElementById('bmOverflowPopover');
+  const overflowBtn = document.getElementById('bmOverflowBtn');
+  if (!pop) return;
+  pop.innerHTML = '';
+
+  if (hiddenBookmarkIndices.length === 0) {
+    pop.classList.add('hidden');
+    overflowBtn?.classList.remove('active-toggle');
+    return;
+  }
+
+  if (overflowBtn) {
+    const r = overflowBtn.getBoundingClientRect();
+    if (r.height > 0) {
+      pop.style.top = Math.round(r.bottom + 6) + 'px';
+      pop.style.right = Math.max(8, Math.round(window.innerWidth - r.right)) + 'px';
+    }
+  }
+
+  const head = document.createElement('div');
+  head.className = 'bmo-head';
+  const headLbl = document.createElement('span');
+  headLbl.textContent = 'Más marcadores';
+  const headCount = document.createElement('span');
+  headCount.className = 'bmo-count';
+  headCount.textContent = String(hiddenBookmarkIndices.length);
+  head.appendChild(headLbl);
+  head.appendChild(headCount);
+  pop.appendChild(head);
+
+  hiddenBookmarkIndices.forEach((idx) => {
+    const b = bookmarks[idx];
+    if (!b) return;
+    const btn = document.createElement('button');
+    btn.className = 'bmo-item';
+    btn.title = `${b.title || b.url}\n${b.url}\n(Clic derecho para opciones)`;
+
+    const img = document.createElement('img');
+    img.src = getFaviconForUrl(b.url);
+    img.alt = '';
+    img.onerror = function () { this.src = FALLBACK_GLOBE_SVG; };
+
+    const span = document.createElement('span');
+    span.textContent = b.title || b.url;
+
+    btn.appendChild(img);
+    btn.appendChild(span);
+
+    btn.addEventListener('click', () => {
+      pop.classList.add('hidden');
+      overflowBtn?.classList.remove('active-toggle');
+      navigateActive(b.url);
+    });
+    btn.addEventListener('auxclick', (ev) => {
+      if (ev.button === 1) {
+        ev.preventDefault();
+        createTab(b.url);
+      }
+    });
+    btn.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openBookmarkContextMenu(idx, ev.clientX, ev.clientY);
+    });
+
+    pop.appendChild(btn);
+  });
+}
+
 function renderBookmarks() {
   bmItems.innerHTML = '';
   bsPinned.innerHTML = '';
@@ -984,20 +1068,25 @@ function renderBookmarks() {
     // Top bookmarks bar chip with REAL favicon
     const chip = document.createElement('button');
     chip.className = 'bm-chip';
-    chip.title = `${b.title}\n${b.url}\n(Clic derecho para eliminar)`;
-    chip.innerHTML = `<img src="${fav}" alt="" /><span>${b.title || b.url}</span>`;
-    chip.querySelector('img').onerror = function () { this.src = FALLBACK_GLOBE_SVG; };
+    chip.title = `${b.title || b.url}\n${b.url}\n(Clic derecho para opciones)`;
+
+    const img = document.createElement('img');
+    img.src = fav;
+    img.alt = '';
+    img.onerror = function () { this.src = FALLBACK_GLOBE_SVG; };
+
+    const span = document.createElement('span');
+    span.textContent = b.title || b.url;
+
+    chip.appendChild(img);
+    chip.appendChild(span);
+
     chip.addEventListener('click', () => navigateActive(b.url));
     chip.addEventListener('auxclick', (e) => { if (e.button === 1) createTab(b.url); });
     chip.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      closeAllPopovers();
-      const menu = document.getElementById('bmCtxMenu');
-      menu.dataset.idx = String(idx);
-      menu.style.left = Math.min(window.innerWidth - 250, e.clientX) + 'px';
-      menu.style.top = Math.min(window.innerHeight - 310, e.clientY) + 'px';
-      menu.classList.remove('hidden');
+      openBookmarkContextMenu(idx, e.clientX, e.clientY);
     });
     bmItems.appendChild(chip);
 
@@ -1012,6 +1101,86 @@ function renderBookmarks() {
       bsPinned.appendChild(sbBtn);
     }
   });
+  updateBookmarksOverflow();
+  requestAnimationFrame(updateBookmarksOverflow);
+}
+
+function updateBookmarksOverflow() {
+  if (!bmItems || !bookmarksBar || bookmarksBar.classList.contains('hidden')) return;
+  const overflowBtn = document.getElementById('bmOverflowBtn');
+  const chips = Array.from(bmItems.querySelectorAll('.bm-chip'));
+
+  if (chips.length === 0) {
+    hiddenBookmarkIndices = [];
+    if (overflowBtn) overflowBtn.style.display = 'none';
+    return;
+  }
+
+  // Pass 1: Reveal all chips and hide » button to check if every bookmark fits 100% intact
+  for (const c of chips) {
+    c.style.display = '';
+  }
+  if (overflowBtn) overflowBtn.style.display = 'none';
+
+  const fullBarRect = bmItems.getBoundingClientRect();
+  if (fullBarRect.width <= 0) return;
+
+  const lastChipRect = chips[chips.length - 1].getBoundingClientRect();
+  if (Math.ceil(lastChipRect.right) <= Math.floor(fullBarRect.right) - 2) {
+    hiddenBookmarkIndices = [];
+    const pop = document.getElementById('bmOverflowPopover');
+    if (pop && !pop.classList.contains('hidden')) {
+      pop.classList.add('hidden');
+      overflowBtn?.classList.remove('active-toggle');
+    }
+    return;
+  }
+
+  // Pass 2: Show » button FIRST so bmItems takes its exact available width with » present
+  if (overflowBtn) overflowBtn.style.display = '';
+  const availRight = Math.floor(bmItems.getBoundingClientRect().right) - 4;
+
+  hiddenBookmarkIndices = [];
+  let overflowed = false;
+  chips.forEach((chip, idx) => {
+    if (overflowed) {
+      chip.style.display = 'none';
+      hiddenBookmarkIndices.push(idx);
+      return;
+    }
+    const rect = chip.getBoundingClientRect();
+    if (Math.ceil(rect.right) > availRight) {
+      overflowed = true;
+      chip.style.display = 'none';
+      hiddenBookmarkIndices.push(idx);
+    }
+  });
+
+  if (overflowBtn) {
+    overflowBtn.style.display = hiddenBookmarkIndices.length > 0 ? '' : 'none';
+  }
+
+  const pop = document.getElementById('bmOverflowPopover');
+  if (pop && !pop.classList.contains('hidden')) {
+    populateBookmarksOverflowPopover();
+  }
+}
+
+if (bookmarksBar && typeof ResizeObserver !== 'undefined') {
+  let bmResizeRaf = 0;
+  const bmRo = new ResizeObserver(() => {
+    if (bmResizeRaf) cancelAnimationFrame(bmResizeRaf);
+    bmResizeRaf = requestAnimationFrame(updateBookmarksOverflow);
+  });
+  bmRo.observe(bookmarksBar);
+}
+
+window.addEventListener('resize', () => {
+  requestAnimationFrame(updateBookmarksOverflow);
+});
+
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(() => requestAnimationFrame(updateBookmarksOverflow));
 }
 
 function renderQuickLinks() {
@@ -1858,21 +2027,14 @@ document.getElementById('bmAppsBtn').onclick = () => navigateActive(NEWTAB_URL);
 document.getElementById('bmOverflowBtn').onclick = (e) => {
   e.stopPropagation();
   const pop = document.getElementById('bmOverflowPopover');
+  const btn = document.getElementById('bmOverflowBtn');
   const wasHidden = pop.classList.contains('hidden');
   closeAllPopovers();
   if (!wasHidden) return;
-  pop.innerHTML = '';
-  bookmarks.forEach((b) => {
-    const btn = document.createElement('button');
-    btn.className = 'bmo-item';
-    btn.innerHTML = `<img src="${getFaviconForUrl(b.url)}" alt="" /><span>${b.title || b.url}</span>`;
-    btn.querySelector('img').onerror = function () { this.src = FALLBACK_GLOBE_SVG; };
-    btn.onclick = () => {
-      pop.classList.add('hidden');
-      navigateActive(b.url);
-    };
-    pop.appendChild(btn);
-  });
+  updateBookmarksOverflow();
+  if (hiddenBookmarkIndices.length === 0) return;
+  populateBookmarksOverflowPopover();
+  btn?.classList.add('active-toggle');
   pop.classList.remove('hidden');
 };
 document.getElementById('incognitoBtn').onclick = () => window.vantex.newIncognito();

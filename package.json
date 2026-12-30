@@ -10,6 +10,19 @@
   "build": {
     "appId": "com.vantex.browser",
     "productName": "Vantex Browser",
+    "files": [
+      "main.js",
+      "preload.js",
+      "webview-preload.js",
+      "renderer.js",
+      "index.html",
+      "update-splash.html",
+      "styles.css",
+      "logo.png",
+      "assets/**/*",
+      "vendor/**/*",
+      "package.json"
+    ],
     "directories": {
       "output": "dist"
     },
