@@ -1,0 +1,43 @@
+{
+  "name": "vantex-browser",
+  "version": "1.4.9",
+  "description": "Vantex Browser - Navegador rápido y minimalista basado en Chromium",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win"
+  },
+  "build": {
+    "appId": "com.vantex.browser",
+    "productName": "Vantex Browser",
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "solyluna2147",
+        "repo": "vantex-browser"
+      }
+    ]
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "@ghostery/adblocker": "^2.20.3",
+    "electron-updater": "^6.8.11"
+  }
+}
