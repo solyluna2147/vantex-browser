@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld('vantex', {
   getSiteCert: (host) => ipcRenderer.invoke('get-site-cert', host),
   search: (q, type = 'web') => ipcRenderer.invoke('vantex-search', q, type),
   copyImageDataUrl: (dataUrl) => ipcRenderer.invoke('copy-image-data-url', dataUrl),
+  cacheFavicon: (pageUrl, favUrl) => ipcRenderer.invoke('cache-site-favicon', { pageUrl, favUrl }),
+  onFaviconCached: (cb) => ipcRenderer.on('favicon-cached', (_, info) => cb(info)),
   allowUnsafeHost: (host, kind) => ipcRenderer.invoke('allow-unsafe-host', { host, kind }),
   onSecurityInterstitial: (cb) => ipcRenderer.on('vantex-security-interstitial', (_, info) => cb(info)),
   onUpdateAvailable: (cb) => ipcRenderer.on('update-available', (_, u) => cb(u)),

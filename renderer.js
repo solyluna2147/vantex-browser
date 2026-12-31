@@ -143,12 +143,20 @@ function showToast(msg) {
 }
 
 function getFaviconForUrl(url, customFav) {
-  if (customFav) return customFav;
+  if (customFav && typeof customFav === 'string') {
+    if (
+      customFav.startsWith('data:image/') ||
+      customFav.startsWith('vantex-favicon://') ||
+      customFav.startsWith('assets/')
+    ) {
+      return customFav;
+    }
+  }
   if (!url || url === NEWTAB_URL || url.startsWith('vantex://')) return 'assets/logo.png';
   try {
-    const host = new URL(url).hostname;
-    if (!host) return FALLBACK_GLOBE_SVG;
-    return `https://${host}/favicon.ico`;
+    const u = new URL(url);
+    if (!u.hostname) return FALLBACK_GLOBE_SVG;
+    return `vantex-favicon://icon/?u=${encodeURIComponent(u.href)}`;
   } catch (_) {
     return FALLBACK_GLOBE_SVG;
   }
@@ -400,11 +408,21 @@ function persistSessionTabs() {
 }
 
 function setTabFavicon(tab, favUrl) {
-  tab.favicon = favUrl || getFaviconForUrl(tab.url);
+  const protoFav = getFaviconForUrl(tab.url);
+  tab.favicon = favUrl || protoFav;
   const img = tab.tabEl.querySelector('.tab-fav');
   if (img) {
+    delete img.dataset.triedProto;
+    img.onerror = () => {
+      if (img.src !== protoFav && !img.dataset.triedProto) {
+        img.dataset.triedProto = '1';
+        img.src = protoFav;
+      } else {
+        img.onerror = null;
+        img.src = FALLBACK_GLOBE_SVG;
+      }
+    };
     img.src = tab.favicon;
-    img.onerror = () => { img.src = FALLBACK_GLOBE_SVG; };
   }
 }
 
@@ -623,8 +641,12 @@ function createTab(initialUrl = NEWTAB_URL, opts = {}) {
     const curSeg = tab.segments[tab.segIdx];
     if (!curSeg || curSeg.kind !== 'web') return;
     if (e.favicons && e.favicons.length > 0) {
-      curSeg.savedFavicon = e.favicons[0];
-      setTabFavicon(tab, e.favicons[0]);
+      const liveFav = e.favicons[0];
+      curSeg.savedFavicon = liveFav;
+      setTabFavicon(tab, liveFav);
+      if (!isIncognito && tab.url && window.vantex.cacheFavicon) {
+        window.vantex.cacheFavicon(tab.url, liveFav);
+      }
       if (activeTabId === id) syncShieldPopover();
     }
   });
@@ -1028,7 +1050,8 @@ function populateBookmarksOverflowPopover() {
     btn.title = `${b.title || b.url}\n${b.url}\n(Clic derecho para opciones)`;
 
     const img = document.createElement('img');
-    img.src = getFaviconForUrl(b.url);
+    img.src = getFaviconForUrl(b.url, b.icon);
+    img.dataset.bmUrl = b.url;
     img.alt = '';
     img.onerror = function () { this.src = FALLBACK_GLOBE_SVG; };
 
@@ -1063,7 +1086,7 @@ function renderBookmarks() {
   bmItems.innerHTML = '';
   bsPinned.innerHTML = '';
   bookmarks.forEach((b, idx) => {
-    const fav = getFaviconForUrl(b.url);
+    const fav = getFaviconForUrl(b.url, b.icon);
 
     // Top bookmarks bar chip with REAL favicon
     const chip = document.createElement('button');
@@ -1072,6 +1095,7 @@ function renderBookmarks() {
 
     const img = document.createElement('img');
     img.src = fav;
+    img.dataset.bmUrl = b.url;
     img.alt = '';
     img.onerror = function () { this.src = FALLBACK_GLOBE_SVG; };
 
@@ -1316,7 +1340,7 @@ function renderDrawer() {
       const el = document.createElement('div');
       el.className = 'drawer-item';
       el.innerHTML = `
-        <img src="${h.favicon || getFaviconForUrl(h.url)}" alt="" />
+        <img src="${getFaviconForUrl(h.url, h.favicon)}" alt="" />
         <div class="drawer-item-info">
           <div class="drawer-item-title">${h.title}</div>
           <div class="drawer-item-sub">${h.url}</div>
@@ -1345,7 +1369,7 @@ function renderDrawer() {
       const el = document.createElement('div');
       el.className = 'drawer-item';
       el.innerHTML = `
-        <img src="${getFaviconForUrl(b.url)}" alt="" />
+        <img src="${getFaviconForUrl(b.url, b.icon)}" alt="" />
         <div class="drawer-item-info">
           <div class="drawer-item-title">${b.title}</div>
           <div class="drawer-item-sub">${b.url}</div>
@@ -1376,7 +1400,7 @@ async function syncShieldPopover() {
   const spShieldRing = document.getElementById('spShieldRing');
   const spSiteBlockedNum = document.getElementById('spSiteBlockedNum');
 
-  spFav.src = t ? (t.favicon || getFaviconForUrl(t.url)) : 'assets/logo.png';
+  spFav.src = t ? getFaviconForUrl(t.url, t.favicon) : 'assets/logo.png';
   spFav.onerror = () => { spFav.src = FALLBACK_GLOBE_SVG; };
   spHost.textContent = host || 'Dashboard de Vantex';
 
@@ -1791,7 +1815,7 @@ function renderTabSearch() {
       const row = document.createElement('div');
       row.className = 'ts-item';
       row.innerHTML = `
-        <img src="${c.favicon || getFaviconForUrl(c.url)}" alt="" />
+        <img src="${getFaviconForUrl(c.url, c.favicon)}" alt="" />
         <div class="ts-item-txt">
           <div class="ts-item-t">${c.title}</div>
           <div class="ts-item-u">${c.url}</div>
@@ -2493,6 +2517,20 @@ window.vantex.onAdblockStats((st) => {
 });
 
 window.vantex.onSettingsUpdated((s) => applySettings(s));
+
+if (window.vantex.onFaviconCached) {
+  window.vantex.onFaviconCached((info) => {
+    if (!info || !info.dataUrl) return;
+    document.querySelectorAll('img[data-bm-url]').forEach((img) => {
+      try {
+        const u = new URL(img.dataset.bmUrl);
+        if (u.origin.toLowerCase() === info.origin || u.hostname.toLowerCase() === info.host) {
+          img.src = info.dataUrl;
+        }
+      } catch (_) { }
+    });
+  });
+}
 
 window.vantex.onDownloadUpdate((d) => {
   downloads.set(d.id, d);
@@ -3346,7 +3384,7 @@ async function runVantexSearch(query, tab, type = 'web') {
     a.innerHTML = `
       <div class="vs-card-content">
         <div class="vs-card-top">
-          <img class="vs-card-fav" src="${item.favicon || 'assets/logo.png'}" onerror="this.src='assets/logo.png'" alt="" />
+          <img class="vs-card-fav" src="${item.favicon || FALLBACK_GLOBE_SVG}" onerror="this.src='${FALLBACK_GLOBE_SVG}'" alt="" />
           <div class="vs-card-url">${vsEsc(item.host || '')}<span>${vsEsc(item.pathText || '')}</span></div>
         </div>
         <div class="vs-card-title">${vsEsc(item.title || item.url)}</div>
