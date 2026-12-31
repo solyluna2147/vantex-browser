@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, shell, dialog, Menu, safeStorage, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell, dialog, Menu, safeStorage, protocol, components } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
@@ -178,7 +178,6 @@ if (!settings.sendUsageData) {
   app.commandLine.appendSwitch('no-report-upload');
   app.commandLine.appendSwitch('disable-domain-reliability');
   app.commandLine.appendSwitch('disable-client-side-phishing-detection');
-  app.commandLine.appendSwitch('disable-component-update');
 }
 
 let sessionBlockedCount = 0;
@@ -2202,7 +2201,10 @@ function syncWindowsUninstallRegistry() {
   } catch (_) { }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (components && typeof components.whenReady === 'function') {
+    try { await components.whenReady(); } catch (_) { }
+  }
   initFaviconEngine();
   applySecureDns();
   syncWindowsUninstallRegistry();
